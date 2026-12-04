@@ -1,0 +1,220 @@
+
+name: Build MyApplication
+
+on:
+  workflow_dispatch:
+
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+
+  # =====================================
+  # WINDOWS BUILD
+  # =====================================
+
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build executable
+        run: |
+          pyinstaller --clean --noconfirm --onedir --console --name MyApplication main.py
+
+      - name: Package
+        run: |
+          Compress-Archive -Path dist/MyApplication -DestinationPath MyApplication-Windows.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: MyApplication-Windows.zip
+
+
+  # =====================================
+  # LINUX BUILD
+  # =====================================
+
+  linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build executable
+        run: |
+          pyinstaller --clean --noconfirm --onedir --console --name MyApplication main.py
+
+      - name: Package
+        run: |
+          tar -czf MyApplication-Linux.tar.gz -C dist MyApplication
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-build
+          path: MyApplication-Linux.tar.gz
+
+
+  # =====================================
+  # MACOS UNIVERSAL2 BUILD
+  # =====================================
+
+  macos:
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: universal2
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify Python architectures
+        shell: bash
+        run: |
+          ARCHS=$(lipo -archs "$(python -c 'import sys; print(sys.executable)')")
+          echo "Python architectures: $ARCHS"
+          echo "$ARCHS" | grep -qw x86_64
+          echo "$ARCHS" | grep -qw arm64
+
+      - name: Build Universal2 executable
+        run: |
+          pyinstaller --clean --noconfirm \
+            --onedir \
+            --console \
+            --target-arch universal2 \
+            --name MyApplication \
+            main.py
+
+      - name: Verify executable architectures
+        run: |
+          lipo -archs dist/MyApplication/MyApplication
+
+      - name: Create macOS app bundle
+        shell: bash
+        run: |
+          mkdir -p MyApplication.app/Contents/MacOS
+          mkdir -p MyApplication.app/Contents/Resources/payload
+
+          cp -R dist/MyApplication/. \
+            MyApplication.app/Contents/Resources/payload/
+
+          cat > MyApplication.app/Contents/MacOS/launcher <<'EOF'
+          #!/bin/bash
+
+          APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+          EXECUTABLE="$APP_ROOT/Resources/payload/MyApplication"
+
+          osascript - "$EXECUTABLE" <<'APPLESCRIPT'
+          on run argv
+              tell application "Terminal"
+                  activate
+                  do script quoted form of (item 1 of argv)
+              end tell
+          end run
+          APPLESCRIPT
+          EOF
+
+          chmod +x MyApplication.app/Contents/MacOS/launcher
+
+          cat > MyApplication.app/Contents/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+          "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key>
+              <string>launcher</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.example.myapplication</string>
+              <key>CFBundleName</key>
+              <string>MyApplication</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep --sign - MyApplication.app
+
+      - name: Package macOS application
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            MyApplication.app MyApplication-macOS.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-build
+          path: MyApplication-macOS.zip
+
+
+  # =====================================
+  # CREATE GITHUB RELEASE
+  # =====================================
+
+  release:
+    needs: [windows, linux, macos]
+
+    if: startsWith(github.ref, 'refs/tags/')
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          pattern: "*-build"
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-files/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "MyApplication $GITHUB_REF_NAME" \
+            --generate-notes
+
