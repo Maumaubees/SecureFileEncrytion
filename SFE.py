@@ -1,9 +1,16 @@
 import os
-import hashlib
+import sys
 import gc
 
 from decrypt_lib import decrypt_folder
-from encrypt_lib import encrypt_folder, encrypt_file, derive_key_from_password
+from encrypt_lib import (
+    encrypt_folder,
+    encrypt_file,
+    derive_key_from_password,
+    is_encrypted,
+    find_legacy_salt,
+    TMP_SUFFIX,
+)
 
 def secure_wipe(data):
     """ Overwrites sensitive data in memory before deletion """
@@ -19,7 +26,7 @@ def secure_wipe(data):
         del mutable_data
     except Exception as e:
         print(f"Error wiping memory: {e}")
-    
+
     gc.collect()  # Force garbage collection
 
 def memory_wipe():
@@ -32,7 +39,7 @@ def memory_wipe():
             secure_wipe(key)
         if "hmac_key" in globals():
             secure_wipe(hmac_key)
-        
+
     except Exception as e:
         print(f"Error clearing memory: {e}")
 
@@ -40,7 +47,7 @@ def memory_wipe():
 # Encrypt folder
 def encrypt():
     try:
-        
+
         with open("Data/file_path.txt", "r") as f:
             folder_to_encrypt = f.read().strip()
 
@@ -56,7 +63,7 @@ def encrypt():
 
 # Decrypt folder
 def decrypt():
-    
+
     with open("Data/file_path.txt", "r") as f:
         folder_to_decrypt = f.read().strip()
 
@@ -64,7 +71,7 @@ def decrypt():
 
     password = input("Password: ")
     decrypt_folder(folder_to_decrypt, password)
-    
+
     memory_wipe()
 
 # Change folder selection
@@ -83,30 +90,37 @@ def folder():
         f.write(new_folder)
 
     print(f"Selected folder has been changed to: {new_folder}")
-    
+
+# List encrypted files in the selected folder
 def match():
     try:
         with open("Data/file_path.txt", "r") as f:
             selected_folder = f.read().strip()
-        
+
         if not os.path.exists(selected_folder):
             print("Selected folder does not exist.")
             return
-        
-        salts_dir = os.path.join("Data", "Salts")
-        if not os.path.exists(salts_dir):
-            print("No salt directory found.")
-            return
-        
-        salt_files = [f for f in os.listdir(salts_dir) if f.endswith(".salt")]
-        
-        print("Salt files and their matching encrypted files:")
-        for file in os.listdir(selected_folder):
-            file_path = os.path.join(selected_folder, file)
-            if os.path.isfile(file_path):
-                expected_salt_name = hashlib.sha256(file_path.encode()).hexdigest() + ".salt"
-                if expected_salt_name in salt_files:
-                    print(f"{expected_salt_name} -> {file_path}")
+
+        found = 0
+        print("Encrypted files in selected folder:")
+
+        for root, _, files in os.walk(selected_folder):
+            for file in files:
+                if file.endswith(TMP_SUFFIX):
+                    continue
+                file_path = os.path.join(root, file)
+
+                if is_encrypted(file_path):
+                    print(f" [salt in file] {file_path}")
+                    found += 1
+                else:
+                    legacy_salt = find_legacy_salt(file_path)
+                    if legacy_salt:
+                        print(f" [old format]   {os.path.basename(legacy_salt)} -> {file_path}")
+                        found += 1
+
+        if found == 0:
+            print(" No encrypted files found.")
     except Exception as e:
         print(f"An error occurred: {e}")
 
@@ -128,34 +142,26 @@ def main():
             print(" - encrypt > Encrypts all files in selected folder")
             print(" - decrypt > Decrypts all files in selected folder")
             print(" - folder > Change selected folder")
-            print(" - match > List the encrypted files and their salts for selected folder")
-            print(" - cls > Clear the screen")
+            print(" - match > List the encrypted files in selected folder")
             print(" - exit > Shut down")
             print(" - help > Show this list")
         elif command == "exit":
             memory_wipe()
-            exit()
+            sys.exit()
         else:
             print("Command not recognized")
         print("")
 
 # Initialization Function
 def init():
-    valid = check_disk()
-    print(valid)
-
-    if not valid:
-        print("Unauthorized device")
-        exit()
-
-    print("""
-        _____ ______ ______ 
+    print(r"""
+        _____ ______ ______
       / ____|  ____|  ____|
-     | (___ | |__  | |__   
-      \___ \|  __| |  __|  
-      ____) | |    | |____ 
+     | (___ | |__  | |__
+      \___ \|  __| |  __|
+      ____) | |    | |____
      |_____/|_|    |______|
-        Secure File Encryption v1.4
+        Secure File Encryption v1.5
     """)
 
     if not os.path.exists("Data"):
