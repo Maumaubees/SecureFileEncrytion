@@ -1,56 +1,9 @@
 import os
-import sys
-import ctypes
-import subprocess
 import hashlib
 import gc
 
 from decrypt_lib import decrypt_folder
 from encrypt_lib import encrypt_folder, encrypt_file, derive_key_from_password
-
-# Function to check if running as admin
-def is_admin():
-    return ctypes.windll.shell32.IsUserAnAdmin() != 0
-
-# Function to elevate privileges (run as admin)
-def run_as_admin():
-    python_exe = sys.executable
-    script_path = os.path.abspath(__file__)
-
-    ctypes.windll.shell32.ShellExecuteW(None, "runas", python_exe, f'"{script_path}"', None, 1)
-
-# Get Disk ID using diskpart
-def get_disk_id_via_diskpart(disk_num):
-    script = f'list disk\nselect disk {disk_num}\ndetail disk\nexit\n'
-    result = subprocess.run(["diskpart"], input=script, capture_output=True, text=True)
-    
-    for line in result.stdout.splitlines():
-        if "Disk ID" in line:
-            return line.split(":")[-1].strip()
-
-    return None
-
-# Function to check the disk ID
-def check_disk():
-    if not is_admin():
-        print("Not running as admin, requesting elevation...")
-        run_as_admin()
-        return None
-
-    script_path = os.path.abspath(__file__)
-    drive_letter, _ = os.path.splitdrive(script_path)
-
-    disk_map = {"D:": 1, "C:": 0, "E:": 2, "F:": 3}
-    disk_num = disk_map.get(drive_letter, 1)
-
-    disk_id = get_disk_id_via_diskpart(disk_num)
-    
-    if disk_id:
-        print(f"Disk ID: {disk_id}")
-        return disk_id != ""
-    else:
-        print("Failed to retrieve Disk ID.")
-        return None
 
 def secure_wipe(data):
     """ Overwrites sensitive data in memory before deletion """
@@ -170,8 +123,6 @@ def main():
             folder()
         elif command == "match":
             match()
-        elif command == "cls":
-            os.system("cls")
         elif command == "help":
             print("Available commands are:")
             print(" - encrypt > Encrypts all files in selected folder")
@@ -196,8 +147,6 @@ def init():
     if not valid:
         print("Unauthorized device")
         exit()
-
-    os.system("cls")
 
     print("""
         _____ ______ ______ 

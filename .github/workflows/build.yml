@@ -1,5 +1,4 @@
-
-name: Build MyApplication
+name: Build SFE
 
 on:
   workflow_dispatch:
@@ -22,10 +21,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -36,17 +35,17 @@ jobs:
 
       - name: Build executable
         run: |
-          pyinstaller --clean --noconfirm --onedir --console --name MyApplication main.py
+          pyinstaller --clean --noconfirm --onedir --console --name SFE SFE.py
 
       - name: Package
         run: |
-          Compress-Archive -Path dist/MyApplication -DestinationPath MyApplication-Windows.zip
+          Compress-Archive -Path dist/SFE -DestinationPath SFE-Windows.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: MyApplication-Windows.zip
+          path: SFE-Windows.zip
 
 
   # =====================================
@@ -58,10 +57,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -72,76 +71,78 @@ jobs:
 
       - name: Build executable
         run: |
-          pyinstaller --clean --noconfirm --onedir --console --name MyApplication main.py
+          pyinstaller --clean --noconfirm --onedir --console --name SFE SFE.py
 
       - name: Package
         run: |
-          tar -czf MyApplication-Linux.tar.gz -C dist MyApplication
+          tar -czf SFE-Linux.tar.gz -C dist SFE
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: linux-build
-          path: MyApplication-Linux.tar.gz
+          path: SFE-Linux.tar.gz
 
 
   # =====================================
-  # MACOS UNIVERSAL2 BUILD
+  # MACOS BUILDS (Intel + Apple Silicon)
   # =====================================
 
   macos:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+            label: Intel
+          - runner: macos-15
+            arch: arm64
+            label: AppleSilicon
+
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          architecture: universal2
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Verify Python architectures
-        shell: bash
-        run: |
-          ARCHS=$(lipo -archs "$(python -c 'import sys; print(sys.executable)')")
-          echo "Python architectures: $ARCHS"
-          echo "$ARCHS" | grep -qw x86_64
-          echo "$ARCHS" | grep -qw arm64
-
-      - name: Build Universal2 executable
+      - name: Build executable
         run: |
           pyinstaller --clean --noconfirm \
             --onedir \
             --console \
-            --target-arch universal2 \
-            --name MyApplication \
-            main.py
+            --target-arch ${{ matrix.arch }} \
+            --name SFE \
+            SFE.py
 
-      - name: Verify executable architectures
+      - name: Verify executable architecture
         run: |
-          lipo -archs dist/MyApplication/MyApplication
+          lipo -archs dist/SFE/SFE
 
       - name: Create macOS app bundle
         shell: bash
         run: |
-          mkdir -p MyApplication.app/Contents/MacOS
-          mkdir -p MyApplication.app/Contents/Resources/payload
+          mkdir -p SFE.app/Contents/MacOS
+          mkdir -p SFE.app/Contents/Resources/payload
 
-          cp -R dist/MyApplication/. \
-            MyApplication.app/Contents/Resources/payload/
+          cp -R dist/SFE/. \
+            SFE.app/Contents/Resources/payload/
 
-          cat > MyApplication.app/Contents/MacOS/launcher <<'EOF'
+          cat > SFE.app/Contents/MacOS/launcher <<'EOF'
           #!/bin/bash
 
           APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-          EXECUTABLE="$APP_ROOT/Resources/payload/MyApplication"
+          EXECUTABLE="$APP_ROOT/Resources/payload/SFE"
 
           osascript - "$EXECUTABLE" <<'APPLESCRIPT'
           on run argv
@@ -153,9 +154,9 @@ jobs:
           APPLESCRIPT
           EOF
 
-          chmod +x MyApplication.app/Contents/MacOS/launcher
+          chmod +x SFE.app/Contents/MacOS/launcher
 
-          cat > MyApplication.app/Contents/Info.plist <<'EOF'
+          cat > SFE.app/Contents/Info.plist <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
           "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -164,9 +165,9 @@ jobs:
               <key>CFBundleExecutable</key>
               <string>launcher</string>
               <key>CFBundleIdentifier</key>
-              <string>com.example.myapplication</string>
+              <string>com.example.sfe</string>
               <key>CFBundleName</key>
-              <string>MyApplication</string>
+              <string>SFE</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
           </dict>
@@ -175,18 +176,18 @@ jobs:
 
       - name: Ad-hoc sign
         run: |
-          codesign --force --deep --sign - MyApplication.app
+          codesign --force --deep --sign - SFE.app
 
       - name: Package macOS application
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
-            MyApplication.app MyApplication-macOS.zip
+            SFE.app SFE-macOS-${{ matrix.label }}.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-build
-          path: MyApplication-macOS.zip
+          name: macos-${{ matrix.label }}-build
+          path: SFE-macOS-${{ matrix.label }}.zip
 
 
   # =====================================
@@ -215,6 +216,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             release-files/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "MyApplication $GITHUB_REF_NAME" \
+            --title "SFE $GITHUB_REF_NAME" \
             --generate-notes
-
